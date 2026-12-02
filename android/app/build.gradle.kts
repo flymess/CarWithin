@@ -5,6 +5,8 @@ plugins {
 
 android {
     namespace = "com.example.carwithin"
+    // AndroidX core 1.19.1 / lifecycle 2.11.0 require compileSdk 37.
+    // AGP auto-installs the platform from the configured SDK when missing.
     compileSdk {
         version = release(37)
     }

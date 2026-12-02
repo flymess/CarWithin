@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CarWithin: GPL-3.0-or-later; Voge diagnostic log sharing -->
+<paths>
+    <external-files-path name="voge_diag" path="." />
+</paths>

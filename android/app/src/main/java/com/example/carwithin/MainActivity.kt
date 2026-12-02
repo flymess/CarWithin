@@ -362,6 +362,23 @@ class MainActivity : ComponentActivity() {
                                 result = UpdateResult(release.name, release.notes.ifBlank { release.tag }, url = release.url)
                             }
                             Page.DIAGNOSTICS -> {
+                                Group("无极 250RR") {
+                                    Setting(Icons.Outlined.Share, Indigo, "导出 voge_diag.log") {
+                                        val logger = VogeDiagLogger.get(this@MainActivity)
+                                        val file = logger.file()
+                                        logger.log("INFO", "PXC_EXPORT_LOG",
+                                            "share requested file=${file.name} size=${if (file.exists()) file.length() else 0}")
+                                        logger.share()
+                                    }
+                                    Rule()
+                                    Setting(Icons.Outlined.Close, Red, "清空日志", "长日志导出失败时用") {
+                                        val logger = VogeDiagLogger.get(this@MainActivity)
+                                        logger.clear()
+                                        logger.log("INFO", "PXC_CLEAR_LOG", "voge_diag.log cleared by user")
+                                        android.widget.Toast.makeText(this@MainActivity, "voge_diag.log 已清空",
+                                            android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                                 Group("CarLife") {
                                     Setting(Icons.AutoMirrored.Outlined.ArrowForward, Blue, "仅连接 CarLife", enabled = !state.carLifeRunning && service != null) {
                                         service?.startCarLife()
@@ -513,8 +530,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Rule()
-            Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
-            if (!state.connected && !state.connecting) {
+            val pxc = state.model.profile.transport() == StreamProfile.Transport.PXC
+            Setting(Icons.Outlined.CheckCircle, Blue, if (pxc) "热点直连 · mDNS/手动 IP（无需 Wi-Fi Direct）" else state.connection)
+            if (!pxc && !state.connected && !state.connecting) {
                 Rule()
                 Setting(Icons.Outlined.Search, Blue, "扫描仪表", onClick = ::scan)
                 state.peers.filter { state.model.matches(it.deviceName) }
@@ -525,7 +543,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
             }
-            if (state.connected || state.connecting) {
+            if (!pxc && (state.connected || state.connecting)) {
                 Rule()
                 Setting(Icons.Outlined.Close, Red, "断开仪表", onClick = service::disconnect)
             }
@@ -536,14 +554,18 @@ class MainActivity : ComponentActivity() {
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
             } else {
-                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife", enabled = state.connected && state.carLifeRunning) {
+                val pxc = state.model.profile.transport() == StreamProfile.Transport.PXC
+                Setting(Icons.Outlined.PlayArrow, Blue, "投送 CarLife", enabled = (pxc || state.connected) && state.carLifeRunning) {
                     service.startOutput(false)
                 }
                 Rule()
-                Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = state.connected) { service.startOutput(true) }
+                Setting(ImageVector.vectorResource(R.drawable.ic_test_grid), Orange, "动态测试图", enabled = pxc || state.connected) { service.startOutput(true) }
             }
         }
-        Text("让仪表进入投屏模式，再扫描并选择对应设备。", Modifier.padding(horizontal = 8.dp),
+        val hint = if (state.model.profile.transport() == StreamProfile.Transport.PXC)
+            "无极 250RR：手机开 5GHz 热点，让仪表连上手机；启动 CarLife 后选本输出会自动 mDNS/网关探测。必要时在设置→诊断与实验中手填仪表 IP。"
+        else "让仪表进入投屏模式，再扫描并选择对应设备。"
+        Text(hint, Modifier.padding(horizontal = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 

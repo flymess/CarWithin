@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP }
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, PXC }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT);
     }
@@ -29,7 +29,13 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
-    public String label(){return transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    /** Voge 250RR EasyConn/PXC. Size is a placeholder; dashboard negotiates during media config.
+     *  Bitrate 4.5 Mbps sits inside the 2-5 Mbps the upstream streaming contract allows, and
+     *  CROP fills the dashboard projection area so the picture shows no letterbox bars. */
+    public static StreamProfile voge250rr(){return new StreamProfile(1280,720,30,4500000,0,Scale.CROP,Codec.H264,80,Transport.PXC);}
+    /** Diagnostic-only PXC profile kept for advanced diagnostics. */
+    public static StreamProfile voge250rrDiag(){return new StreamProfile(1280,720,30,4500000,0,Scale.CROP,Codec.H264,80,Transport.PXC);}
+    public String label(){return transport==Transport.PXC?(width==1280&&height==720&&fps==30&&bitrate==4500000?"无极 250RR":"无极 250RR · EasyConn/PXC"):transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal();}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");
@@ -40,6 +46,10 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         return avcLevel()>=40;
     }
     public int avcLevel() {
+        return avcLevel(width,height,fps);
+    }
+    /** AVC level for an arbitrary canvas, used when the dashboard changes the encoder size. */
+    public static int avcLevel(int width,int height,int fps) {
         int w=(width+15)/16,h=(height+15)/16,mb=w*h;
         if(mb<=1620 && mb*fps<=40500 && w*w<=1620*8 && h*h<=1620*8)return 30;
         if(mb<=3600 && mb*fps<=108000 && w*w<=3600*8 && h*h<=3600*8)return 31;
@@ -56,10 +66,20 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */
     public float[] rect(int sourceWidth,int sourceHeight) {
-        if(sourceWidth<=0||sourceHeight<=0)throw new IllegalArgumentException("源尺寸无效");
         int w=rotation%180==0?sourceWidth:sourceHeight,h=rotation%180==0?sourceHeight:sourceWidth;
-        if(scale==Scale.STRETCH)return new float[]{0,0,width,height};
-        float ratio=scale==Scale.FIT?Math.min((float)width/w,(float)height/h):Math.max((float)width/w,(float)height/h);
-        float rw=w*ratio,rh=h*ratio;return new float[]{(width-rw)/2,(height-rh)/2,(width+rw)/2,(height+rh)/2};
+        return rect(width,height,w,h,scale);
+    }
+    /**
+     * Placement of a source picture inside an arbitrary canvas.
+     *
+     * <p>FIT contains the picture (letterbox bars), CROP covers the canvas (edges cut off),
+     * STRETCH fills the canvas ignoring the aspect ratio.
+     */
+    public static float[] rect(int canvasWidth,int canvasHeight,int sourceWidth,int sourceHeight,Scale scale) {
+        if(sourceWidth<=0||sourceHeight<=0)throw new IllegalArgumentException("源尺寸无效");
+        if(canvasWidth<=0||canvasHeight<=0)throw new IllegalArgumentException("画布尺寸无效");
+        if(scale==Scale.STRETCH)return new float[]{0,0,canvasWidth,canvasHeight};
+        float ratio=scale==Scale.FIT?Math.min((float)canvasWidth/sourceWidth,(float)canvasHeight/sourceHeight):Math.max((float)canvasWidth/sourceWidth,(float)canvasHeight/sourceHeight);
+        float rw=sourceWidth*ratio,rh=sourceHeight*ratio;return new float[]{(canvasWidth-rw)/2,(canvasHeight-rh)/2,(canvasWidth+rw)/2,(canvasHeight+rh)/2};
     }
 }

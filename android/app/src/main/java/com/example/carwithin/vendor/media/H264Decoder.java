@@ -45,6 +45,10 @@ public final class H264Decoder {
 
     private int[] argb;
     private Bitmap bitmap;
+    private final YuvToArgb yuvToArgb = new YuvToArgb();
+    private final YuvToArgb.Plane yPlane = new YuvToArgb.Plane();
+    private final YuvToArgb.Plane uPlane = new YuvToArgb.Plane();
+    private final YuvToArgb.Plane vPlane = new YuvToArgb.Plane();
     private long frameIndex;
     private int lastLuma = -1;
 
@@ -219,35 +223,10 @@ public final class H264Decoder {
             int h = crop.height();
             ensureBitmap(w, h);
             Image.Plane[] planes = image.getPlanes();
-            Image.Plane yp = planes[0];
-            Image.Plane up = planes[1];
-            Image.Plane vp = planes[2];
-            ByteBuffer yb = yp.getBuffer();
-            ByteBuffer ub = up.getBuffer();
-            ByteBuffer vb = vp.getBuffer();
-            int yRowStride = yp.getRowStride();
-            int yPixStride = yp.getPixelStride();
-            int uRowStride = up.getRowStride();
-            int uPixStride = up.getPixelStride();
-            int vRowStride = vp.getRowStride();
-            int vPixStride = vp.getPixelStride();
-
-            long sumY = 0;
-            int idx = 0;
-            for (int y = 0; y < h; y++) {
-                int sourceY = crop.top + y;
-                int yBase = sourceY * yRowStride;
-                int uBase = (sourceY >> 1) * uRowStride;
-                int vBase = (sourceY >> 1) * vRowStride;
-                for (int x = 0; x < w; x++) {
-                    int sourceX = crop.left + x;
-                    int Y = yb.get(yBase + sourceX * yPixStride) & 0xFF;
-                    int U = ub.get(uBase + (sourceX >> 1) * uPixStride) & 0xFF;
-                    int V = vb.get(vBase + (sourceX >> 1) * vPixStride) & 0xFF;
-                    sumY += Y;
-                    argb[idx++] = yuv2rgb(Y, U, V);
-                }
-            }
+            yPlane.set(planes[0].getBuffer(), planes[0].getRowStride(), planes[0].getPixelStride());
+            uPlane.set(planes[1].getBuffer(), planes[1].getRowStride(), planes[1].getPixelStride());
+            vPlane.set(planes[2].getBuffer(), planes[2].getRowStride(), planes[2].getPixelStride());
+            long sumY = yuvToArgb.convert(yPlane, uPlane, vPlane, crop.left, crop.top, w, h, argb);
             lastLuma = (int) (sumY / (long) (w * h));
             bitmap.setPixels(argb, 0, w, 0, 0, w, h);
             listener.onBitmap(bitmap);
