@@ -33,9 +33,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
      *  Bitrate 4.5 Mbps sits inside the 2-5 Mbps the upstream streaming contract allows, and
      *  CROP fills the dashboard projection area so the picture shows no letterbox bars. */
     public static StreamProfile voge250rr(){return new StreamProfile(1280,720,30,4500000,0,Scale.CROP,Codec.H264,80,Transport.PXC);}
-    /** Diagnostic-only PXC profile kept for advanced diagnostics. */
-    public static StreamProfile voge250rrDiag(){return new StreamProfile(1280,720,30,4500000,0,Scale.CROP,Codec.H264,80,Transport.PXC);}
-    public String label(){return transport==Transport.PXC?(width==1280&&height==720&&fps==30&&bitrate==4500000?"无极 250RR":"无极 250RR · EasyConn/PXC"):transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    public String label(){return transport==Transport.PXC?"无极 250RR":transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal();}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");

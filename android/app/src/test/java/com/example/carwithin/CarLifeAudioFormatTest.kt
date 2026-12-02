@@ -170,6 +170,18 @@ class CarLifeAudioFormatTest {
     }
 
     @Test
+    fun configFocusDefaultsOff() {
+        val config = CarLifeAudioConfig.normalize(local = true, rate = 48000, channels = 2)
+        assertFalse(config.focus)
+    }
+
+    @Test
+    fun configKeepsExplicitFocusToggle() {
+        val config = CarLifeAudioConfig.normalize(local = true, rate = 48000, channels = 2, focus = true)
+        assertTrue(config.focus)
+    }
+
+    @Test
     fun hexPreviewStopsAt32Bytes() {
         val preview = CarLifeAudioFormat.hexPreview(ByteArray(64) { 0xAB.toByte() })
         assertEquals(64, preview.length)

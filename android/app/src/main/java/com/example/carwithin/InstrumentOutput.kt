@@ -14,14 +14,13 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
     ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
     NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43()),
-    VOGE_250RR("无极 250RR", StreamProfile.voge250rr()),
-    VOGE_250RR_DIAG("无极 250RR（诊断）", StreamProfile.voge250rrDiag());
+    VOGE_250RR("无极 250RR", StreamProfile.voge250rr());
 
     fun matches(name: String?) = when (this) {
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING -> DeviceCatalog.tailingCandidate(name)
         ZEEHO -> DeviceCatalog.zeehoCandidate(name)
-        VOGE_250RR, VOGE_250RR_DIAG -> DeviceCatalog.vogeCandidate(name)
+        VOGE_250RR -> DeviceCatalog.vogeCandidate(name)
         else -> DeviceCatalog.ninebotCandidate(name)
     }
 }

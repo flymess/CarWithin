@@ -17,11 +17,17 @@ package com.example.carwithin
  * @param local 是否在手机上本地播放（pref `carlife_audio_local`，默认开）。
  * @param sampleRate PCM 播放采样率（pref `carlife_audio_rate`，默认 48000）。
  * @param channels PCM 播放声道数（pref `carlife_audio_channels`，默认 2）。
+ * @param channelsExplicit 用户是否显式写过 `carlife_audio_channels`；v16 的声道自动
+ *   推断只在**没有**显式 pref 时启用（pref 覆盖优先）。
+ * @param focus v17 修订: 是否申请音频焦点（pref `carlife_audio_focus`，默认关）。
+ *   同机 CarLife 会因失焦自行暂停，默认不抢焦点。
  */
 internal data class CarLifeAudioConfig(
     val local: Boolean = true,
     val sampleRate: Int = DEFAULT_RATE,
     val channels: Int = DEFAULT_CHANNELS,
+    val channelsExplicit: Boolean = false,
+    val focus: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_RATE = 48000
@@ -31,10 +37,22 @@ internal data class CarLifeAudioConfig(
         private val RATES = intArrayOf(8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000)
 
         /** 归一化外部输入（偏好设置可能是任意值）。 */
-        fun normalize(local: Boolean, rate: Int, channels: Int): CarLifeAudioConfig {
+        fun normalize(
+            local: Boolean,
+            rate: Int,
+            channels: Int,
+            channelsExplicit: Boolean = false,
+            focus: Boolean = false,
+        ): CarLifeAudioConfig {
             val safeRate = if (RATES.contains(rate)) rate else DEFAULT_RATE
             val safeChannels = if (channels == 1) 1 else DEFAULT_CHANNELS
-            return CarLifeAudioConfig(local, safeRate, safeChannels)
+            return CarLifeAudioConfig(
+                local = local,
+                sampleRate = safeRate,
+                channels = safeChannels,
+                channelsExplicit = channelsExplicit,
+                focus = focus,
+            )
         }
     }
 }
