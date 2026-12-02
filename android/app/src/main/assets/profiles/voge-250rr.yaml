@@ -1,0 +1,149 @@
+# 无极 250RR · 安卓（Android）侧车型适配声明
+#
+# 本文件只记录本项目已经实现并核过代码的事实，供后续车型声明式适配参考。
+# 事实来源：android/.../PxcProtocol.kt、PxcSession.kt、VogeNetwork.kt、
+# vendor/carlife/CarLifeLink.java，以及同项目 iOS 参考实现
+# App/PxcConnection.swift、App/EasyConnDiscovery.swift。
+# 未在真机核对的项在 verification / notes 中明确标注，不得据此声称通过。
+
+id: voge-250rr
+displayName: 无极 250RR
+platform: android          # 本 Profile 描述安卓侧适配；iOS 侧为通用 EasyConn/PXC，无 250RR 专属 Profile
+transport: pxc
+
+discovery:
+  mdns:
+    service: "_EasyConn._tcp."
+    txtKeys:
+      - name: packagename
+        example: net.easyconn.carman.neutral
+        note: 仪表侧 EasyConn 包名，安卓端解析时优先使用
+      - name: port
+        note: 服务端口；以 mDNS resolve 出的实际端口为准
+      - name: channel
+        note: 通道标识
+      - name: huid
+        note: 仪表唯一标识；0x10010 身份签名会用到
+  fallback: manual_ip_or_last_success   # mDNS 失败时用手动 IP / 上次成功地址，不盲目探测跨网段网关
+
+ports:
+  control: 10922
+  media: 10921
+  video: 10920
+  probe: 10930
+  relay: [11025, 11026]    # 由 0x104a0 下发；仅监听观察，不主动连接、不发业务包
+
+control:
+  frame: control_16byte_header_xor_length
+  mustReply:
+    - request: "0x10000"
+      response: "0x10001"
+      payload: empty
+    - request: "0x20000"
+      response: "0x20001"
+      payload: empty
+    - request: "0x70000000"
+      response: "0x70000001"
+      payload: empty
+    - request: "0x103e0"
+      response: ["0x103e1", "0x201c0"]
+      payload: sn_check
+      note: 先回空 ack 0x103e1（回显 identifier），再回 0x201c0 JSON 结果（isOk/errCode/errMsg/id/client_set）
+    - request: "0x10010"
+      response: "0x10011"
+      payload: rsa2048_identity_signature
+      note: NONEwithRSA / PKCS#1 v1.5 对仪表 HUID 签名，回 clientInfo JSON（phoneUUID/公钥/encryptedHUID 等）
+    - request: "0x10450"
+      response: "0x10451"
+      payload: time_json
+      jsonKeys: [time, currentTime, currentTimeZone]
+    - request: "0x104a0"
+      response: "0x104a1"
+      payload: empty
+      note: 中继通道通知；ack 后仅监听 relay 端口，不猜中继协议
+  noReply:
+    - "0x20021"
+    - "0x20031"
+    - "0x204c1"
+    - "0x20491"
+    - "0x20051"
+    - "0x20591"
+    - "0x205a1"
+    - "0x70000001"
+    - "0x80000010"
+
+heartbeat:
+  mode: dual               # control(10922) + data(10921) 各发一条
+  channels: [control, data]
+  intervalMs: 1000
+  command: "0x70000000"
+
+media:
+  capture:
+    width: 800
+    height: 480
+    fps: 30
+  negotiatedCanvasPolicy: never_upscale   # 编码画布不得大于仪表协商尺寸，禁止放大
+  sourceSize:
+    width: 800
+    height: 480
+  bitrate:
+    min: 2000000
+    max: 5000000
+    default: 4500000
+  iFrameIntervalSec: 1
+
+behavior:
+  mediaClock: tbox         # 仪表按 114 拉帧，是媒体时钟
+  aux:
+    dataStart: 112
+    dataNext: 114
+  onDataStart: drop_stale_and_wait_fresh_idr_with_sps_pps
+  onDataNext: must_respond_every_request   # 每个 114 都必须回一帧；丢请求会导致仪表判流故障并断开
+  dashboardAbsent:
+    backoffMs: [3000, 5000, 10000, 30000]
+    keepLocalPreview: true
+
+audio:
+  channels:
+    - name: MEDIA
+      port: 9240
+    - name: TTS
+      port: 9241
+    - name: VR
+      port: 9242
+  headerBytes: 12
+  localPlayback:
+    default: true
+    prefKey: carlife_audio_local
+  formatDetection:
+    strategy: auto
+    rules:
+      - match: adts             # 0xFF 且 (b1 & 0xF6) == 0xF0
+        decode: aac_latm        # 剥 ADTS 头后交 MediaCodec(audio/mp4a-latm)
+      - match: other
+        decode: pcm_s16le       # 直接写 AudioTrack
+    pcmDefaults:
+      sampleRate: 48000
+      channels: 2
+  crossCheck: 实际负载格式仍待真机核对（看 PXC_AUDIO_RX 的 fmt=ADTS/PCM）
+
+knownQuirks:
+  - needs_time_ack
+  - needs_relay_ack
+  - dual_heartbeat_required
+  - tbox_is_media_clock
+  - never_upscale_canvas
+  - apk_audio_dropped_by_default
+
+verification:
+  verifiedBy: TODO
+  verifiedAt: TODO
+  lastVerifiedVersion: TODO
+
+notes: >-
+  状态机顺序：mDNS 发现 _EasyConn._tcp. → 向 10930 发送探测 0x70000010 →
+  仪表反连 10922/10921/10920 → 控制通道 0x10000/0x10010 → 0x20000 →
+  0x70000000 心跳 → 0x103e0 SN 校验 → 0x10450 时间 → 0x104a0 中继通知 →
+  10921 configCapture(16) → 112(dataStart) → 10920 推流。
+  握手与推流已在实车验证；v15 音频本地播放为新增能力，播放格式待真机核对。

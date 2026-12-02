@@ -295,6 +295,19 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Rule()
+                                    var audioLocal by remember {
+                                        mutableStateOf(
+                                            getSharedPreferences(CarLifeAudioSettings.PREFS, MODE_PRIVATE)
+                                                .getBoolean(CarLifeAudioSettings.KEY_LOCAL, true))
+                                    }
+                                    Setting(Icons.Outlined.PlayArrow, Teal, "本机播放 CarLife 音频", trailing = {
+                                        Switch(audioLocal, onCheckedChange = {
+                                            audioLocal = it
+                                            getSharedPreferences(CarLifeAudioSettings.PREFS, MODE_PRIVATE).edit()
+                                                .putBoolean(CarLifeAudioSettings.KEY_LOCAL, it).apply()
+                                        })
+                                    })
                                 }
                                 Group("更新") {
                                     Setting(Icons.Outlined.Refresh, Blue, "自动检查更新", trailing = {
@@ -612,6 +625,7 @@ private val Blue = UiColor(0xFF1575D4)
 private val Indigo = UiColor(0xFF5759D4)
 private val Orange = UiColor(0xFFAC5314)
 private val Red = UiColor(0xFFBE3854)
+private val Teal = UiColor(0xFF0F8A7E)
 
 @Composable
 private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {

@@ -126,6 +126,23 @@ public final class CarLifeLink {
         void onClosed(String reason);
     }
 
+    /**
+     * 音频通道（MEDIA / TTS / VR）数据回调。
+     *
+     * <p>v15：以前这三个通道的数据在本类里被直接丢弃（仪表没有音频输出设备，手机上的
+     * 音乐与导航播报全都听不到）。现在改为原样交给上层，由上层决定取证与本地播放。
+     *
+     * @param channel 通道名（MEDIA / TTS / VR）。
+     * @param messageId 帧头里的消息号。
+     * @param payload 音频负载；加密已协商时是解密后的内容，解密失败则回落到原始字节。
+     * @param raw 收到的原始 body 字节（解密前）。取证日志只打印它，不打印解密后的明文。
+     * @param decrypted payload 是不是解密后的明文（false 表示原样透传）。
+     * @param timestamp 帧头里的时间戳。
+     */
+    public interface AudioListener {
+        void onAudioPacket(String channel, int messageId, byte[] payload, byte[] raw, boolean decrypted, int timestamp);
+    }
+
     // --------------------------------------------------------------- 状态
 
     private final Callback callback;
@@ -168,6 +185,7 @@ public final class CarLifeLink {
     private int cmdLogCount;
     private final AtomicLong videoBytes = new AtomicLong();
     private final AtomicLong videoFrames = new AtomicLong();
+    private volatile AudioListener audioListener;
 
     public CarLifeLink(Callback callback, int width, int height, int fps) {
         this.callback = callback;
@@ -202,6 +220,11 @@ public final class CarLifeLink {
 
     public boolean isEncryptionOn() {
         return encryptionOn;
+    }
+
+    /** 设置音频通道回调；不设置时 MEDIA / TTS / VR 的数据仍然被丢弃。 */
+    public void setAudioListener(AudioListener listener) {
+        this.audioListener = listener;
     }
 
     /**
@@ -414,11 +437,40 @@ public final class CarLifeLink {
             case MEDIA:
             case TTS:
             case VR:
+                // v15: 音频不再直接丢弃，交给上层取证并在本机播放。
+                onAudio(f);
+                break;
             case DATA:
-                // 本应用不转发音频，只做统计与丢弃
+                // DATA 通道是导航/设备状态等非音频数据，本应用仍不处理。
                 break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * 音频帧：解密后交给上层。解密失败时回落到原始字节（对端可能没加密这一路）。
+     */
+    private void onAudio(Frame f) {
+        byte[] body = f.body;
+        byte[] payload = body;
+        boolean decrypted = false;
+        if (encryptionOn && body.length > 0) {
+            byte[] plain = tryDecrypt(body, "AUDIO");
+            // tryDecrypt 解密失败时原样返回 body，所以引用不同即代表解密成功。
+            if (plain != body) {
+                payload = plain;
+                decrypted = true;
+            }
+        }
+        AudioListener listener = audioListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.onAudioPacket(f.channel.name(), f.messageId, payload, body, decrypted, f.timestamp);
+        } catch (Exception e) {
+            d("音频回调失败：" + e);
         }
     }
 

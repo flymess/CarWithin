@@ -302,6 +302,12 @@ class ProjectionService : Service() {
         mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
     }
 
+    /** 写诊断日志：logcat + VogeDiagLogger（可从任意线程调用）。 */
+    private fun diag(level: String, event: String, detail: String) {
+        android.util.Log.i("CarWithin", "$event | $detail")
+        VogeDiagLogger.get(this).log(level, event, detail)
+    }
+
     private fun keepRunning() {
         if (foreground) return
         startService(Intent(this, ProjectionService::class.java))
@@ -366,6 +372,54 @@ class ProjectionService : Service() {
         @Volatile var hasPicture = false
             private set
 
+        /** v15: CarLife 音频取证与本机播放。 */
+        private val audioRx = CarLifeAudioRx()
+        private var audioPlayer: CarLifeAudioPlayer? = null
+        private var audioNoneLogged = false
+        private var audioWatchScheduled = false
+
+        init {
+            val audioConfig = CarLifeAudioSettings.read(this@ProjectionService)
+            val player = CarLifeAudioPlayer(this@ProjectionService, audioConfig) { level, event, detail ->
+                diag(level, event, detail)
+            }
+            audioPlayer = player
+            player.start()
+            link.setAudioListener { channel, messageId, payload, raw, decrypted, timestamp ->
+                onAudioPacket(channel, messageId, payload, raw, decrypted, timestamp)
+            }
+        }
+
+        /** 音频帧：先投给播放器，再按采样策略记一行 PXC_AUDIO_RX。 */
+        private fun onAudioPacket(
+            channel: String,
+            messageId: Int,
+            payload: ByteArray,
+            raw: ByteArray,
+            decrypted: Boolean,
+            timestamp: Int,
+        ) {
+            audioPlayer?.submit(payload)
+            val line = audioRx.onPacket(channel, messageId, payload, raw, decrypted, timestamp) ?: return
+            diag("INFO", "PXC_AUDIO_RX", line)
+        }
+
+        /** 首帧之后仍收不到任何音频帧时，写一行 PXC_AUDIO_NONE。 */
+        private fun scheduleAudioWatch() {
+            if (audioWatchScheduled) return
+            audioWatchScheduled = true
+            main.postDelayed({
+                if (closed || audioRx.totalFrames > 0L) return@postDelayed
+                audioNoneLogged = true
+                diag(
+                    "WARN",
+                    "PXC_AUDIO_NONE",
+                    "no MEDIA/TTS/VR frame within ${AUDIO_NONE_TIMEOUT_MS}ms after first video frame " +
+                        "channels=0 note=needs-capability-negotiation",
+                )
+            }, AUDIO_NONE_TIMEOUT_MS)
+        }
+
         override fun onState(message: String) = dispatch {
             mutableState.update { it.copy(source = message) }
             record(message)
@@ -397,6 +451,7 @@ class ProjectionService : Service() {
                 if (key && sps != null && pps != null && !hasPicture) {
                     hasPicture = true
                     dispatch { record("CarLife 已接收首个完整关键帧") }
+                    scheduleAudioWatch()
                 }
                 surfaceDecoder.feed(bytes, key, sps, pps, lastPts, width, height)
                 feedInstrument(bytes, key)
@@ -531,6 +586,19 @@ class ProjectionService : Service() {
         fun close() {
             closed = true
             link.stop()
+            audioPlayer?.stop()
+            audioPlayer = null
+            if (audioRx.totalFrames > 0L) {
+                diag("INFO", "PXC_AUDIO_PLAY", "session closed summary=${audioRx.summary()}")
+            } else if (!audioNoneLogged) {
+                audioNoneLogged = true
+                diag(
+                    "WARN",
+                    "PXC_AUDIO_NONE",
+                    "session closed without any MEDIA/TTS/VR frame summary=${audioRx.summary()} " +
+                        "note=needs-capability-negotiation",
+                )
+            }
             surfaceDecoder.closeCodec()
             instrumentDecoder?.release()
             instrumentDecoder = null
@@ -543,5 +611,8 @@ class ProjectionService : Service() {
         private const val STOP = "com.example.carwithin.STOP_PROJECTION"
         /** v13: how often the CarLife throughput line is emitted. */
         private const val STATS_INTERVAL_MS = 5_000L
+
+        /** v15: 首帧之后等这么久还没有音频帧，就写 PXC_AUDIO_NONE。 */
+        private const val AUDIO_NONE_TIMEOUT_MS = 15_000L
     }
 }

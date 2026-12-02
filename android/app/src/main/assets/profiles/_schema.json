@@ -1,0 +1,318 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xmz28/CarWithin/android/app/src/main/assets/profiles/_schema.json",
+  "title": "CarWithin 车型 Profile",
+  "description": "声明式车型适配描述。只允许写入已核过代码或实测的事实；未验证项写 TODO。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "displayName",
+    "platform",
+    "transport",
+    "discovery",
+    "ports",
+    "control",
+    "heartbeat",
+    "media",
+    "behavior",
+    "audio",
+    "knownQuirks",
+    "verification",
+    "notes"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "稳定 ID，小写字母、数字与连字符。"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["android", "ios", "both"],
+      "description": "该 Profile 描述的客户端平台。"
+    },
+    "transport": {
+      "type": "string",
+      "enum": ["pxc"],
+      "description": "投屏传输协议；当前声明式适配仅覆盖 PXC。"
+    },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mdns"],
+      "properties": {
+        "mdns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["service", "txtKeys"],
+          "properties": {
+            "service": {
+              "type": "string",
+              "pattern": "^_[A-Za-z0-9-]+\\._(tcp|udp)\\.$"
+            },
+            "txtKeys": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1 },
+                  "example": { "type": "string" },
+                  "note": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "fallback": {
+          "type": "string",
+          "description": "mDNS 失败时的兜底策略说明。"
+        }
+      }
+    },
+    "ports": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["control", "media", "video", "probe"],
+      "properties": {
+        "control": { "$ref": "#/definitions/port" },
+        "media": { "$ref": "#/definitions/port" },
+        "video": { "$ref": "#/definitions/port" },
+        "probe": { "$ref": "#/definitions/port" },
+        "relay": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/port" },
+          "uniqueItems": true,
+          "description": "仪表下发的中继端口；仅监听观察。"
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mustReply", "noReply"],
+      "properties": {
+        "frame": { "type": "string" },
+        "mustReply": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request", "response"],
+            "properties": {
+              "request": { "$ref": "#/definitions/hexCommand" },
+              "response": {
+                "oneOf": [
+                  { "$ref": "#/definitions/hexCommand" },
+                  {
+                    "type": "array",
+                    "items": { "$ref": "#/definitions/hexCommand" },
+                    "minItems": 1
+                  }
+                ]
+              },
+              "payload": { "type": "string" },
+              "jsonKeys": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "noReply": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/hexCommand" },
+          "uniqueItems": true,
+          "description": "收到后不得应答的命令，避免 ping-pong。"
+        }
+      }
+    },
+    "heartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "intervalMs"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["dual", "control", "data", "none"] },
+        "channels": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["control", "data"] },
+          "uniqueItems": true
+        },
+        "intervalMs": { "type": "integer", "minimum": 100 },
+        "command": { "$ref": "#/definitions/hexCommand" }
+      }
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture", "negotiatedCanvasPolicy", "sourceSize", "bitrate", "iFrameIntervalSec"],
+      "properties": {
+        "capture": { "$ref": "#/definitions/frameSize" },
+        "negotiatedCanvasPolicy": {
+          "type": "string",
+          "enum": ["never_upscale", "allow_upscale"]
+        },
+        "sourceSize": { "$ref": "#/definitions/size" },
+        "bitrate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max", "default"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 1 },
+            "max": { "type": "integer", "minimum": 1 },
+            "default": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "iFrameIntervalSec": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mediaClock": { "type": "string", "enum": ["tbox", "phone"] },
+        "aux": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dataStart": { "type": "integer", "minimum": 0 },
+            "dataNext": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "onDataStart": { "type": "string" },
+        "onDataNext": { "type": "string" },
+        "dashboardAbsent": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "backoffMs": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "integer", "minimum": 0 }
+            },
+            "keepLocalPreview": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channels", "headerBytes", "localPlayback", "formatDetection"],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "port"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "port": { "$ref": "#/definitions/port" }
+            }
+          }
+        },
+        "headerBytes": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "localPlayback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default"],
+          "properties": {
+            "default": { "type": "boolean" },
+            "prefKey": { "type": "string" }
+          }
+        },
+        "formatDetection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strategy", "rules"],
+          "properties": {
+            "strategy": { "type": "string", "enum": ["auto", "fixed"] },
+            "rules": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["match", "decode"],
+                "properties": {
+                  "match": { "type": "string" },
+                  "decode": { "type": "string" }
+                }
+              }
+            },
+            "pcmDefaults": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sampleRate": { "type": "integer", "minimum": 8000, "maximum": 192000 },
+                "channels": { "type": "integer", "minimum": 1, "maximum": 8 }
+              }
+            }
+          }
+        },
+        "crossCheck": { "type": "string" }
+      }
+    },
+    "knownQuirks": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verifiedBy", "verifiedAt", "lastVerifiedVersion"],
+      "properties": {
+        "verifiedBy": { "type": ["string", "null"] },
+        "verifiedAt": {
+          "type": ["string", "null"],
+          "description": "ISO 日期（YYYY-MM-DD）；未验证写 null 或 TODO。"
+        },
+        "lastVerifiedVersion": { "type": ["string", "null"] }
+      }
+    },
+    "notes": { "type": "string" }
+  },
+  "definitions": {
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "hexCommand": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{1,8}$",
+      "description": "32 位命令字，十六进制字符串，保留 0x 前缀。"
+    },
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 16, "maximum": 3840 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 2160 }
+      }
+    },
+    "frameSize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "fps"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 16, "maximum": 3840 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 2160 },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 60 }
+      }
+    }
+  }
+}
