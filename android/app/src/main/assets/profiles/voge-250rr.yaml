@@ -6,6 +6,14 @@
 # App/PxcConnection.swift、App/EasyConnDiscovery.swift。
 # 未在真机核对的项在 verification / notes 中明确标注，不得据此声称通过。
 
+# ── 不得写入的内容（隐私红线）────────────────────────────────────────────
+# 本文件会随 PR 公开提交，**禁止写入任何设备级标识**：
+#   HUID、SN、蓝牙地址、公钥/签名、encryptedHUID、wifi 密码、pwd、手机 UUID。
+# 这些值每台车/每台手机都不同，且属于个人信息；它们必须在运行时从仪表广播或
+# 握手报文中读取，而不是固化在 Profile 里。下面出现的只能是**字段名**或
+# 带 observedOn 前缀的**观测示例**，且示例必须显式标注「可能因固件/批次不同」。
+# 生成 Profile 的自动化脚本在写入前必须先做脱敏（长度 <= 8 的短值一律不落盘）。
+
 id: voge-250rr
 displayName: 无极 250RR
 platform: android          # 本 Profile 描述安卓侧适配；iOS 侧为通用 EasyConn/PXC，无 250RR 专属 Profile
@@ -16,8 +24,9 @@ discovery:
     service: "_EasyConn._tcp."
     txtKeys:
       - name: packagename
-        example: net.easyconn.carman.neutral
-        note: 仪表侧 EasyConn 包名，安卓端解析时优先使用
+        observedOn: 2026-12-02 实车
+        observedValue: net.easyconn.carman.neutral
+        note: 仪表侧 EasyConn 包名；仅本机观测值，可能因固件/批次不同，不得当作固定值，运行时以广播为准
       - name: port
         note: 服务端口；以 mDNS resolve 出的实际端口为准
       - name: channel
