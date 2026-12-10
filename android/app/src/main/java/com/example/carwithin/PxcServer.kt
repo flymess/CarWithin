@@ -11,10 +11,26 @@ internal class PxcServer(
     private val logger: PxcLog,
     manualIp: String?,
     private val onLog: (String) -> Unit,
+    expectedInstrumentAddress: String? = null,
 ) {
     private val appContext: Context = context.applicationContext
-    private val resolvedManualIp = requireNotNull(manualIp)
-    private val session = PxcSession(appContext.packageName, { PxcIdentity.get(appContext) }, logger, resolvedManualIp, onLog)
+    private val resolvedManualIp: String? = manualIp?.trim()?.takeIf { it.isNotEmpty() }
+        ?: runCatching {
+            appContext.getSharedPreferences("voge_pxc", Context.MODE_PRIVATE)
+                .getString("manual_ip", null)?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    private val resolvedExpectedAddress: String? =
+        expectedInstrumentAddress?.trim()?.takeIf { it.isNotEmpty() } ?: resolvedManualIp
+    private val session = PxcSession(
+        packageName = appContext.packageName,
+        loadIdentity = { PxcIdentity.get(appContext) },
+        logger = logger,
+        manualIp = resolvedManualIp,
+        onLog = onLog,
+        expectedInstrumentAddress = resolvedExpectedAddress,
+        resolveTarget = { manual, log, sink -> VogeNetwork.resolveTarget(appContext, manual, log, sink) },
+        saveTarget = { host, port -> VogeNetwork.saveLast(appContext, host, port) },
+    )
 
     /**
      * v14: the negotiated geometry is read live from the session.

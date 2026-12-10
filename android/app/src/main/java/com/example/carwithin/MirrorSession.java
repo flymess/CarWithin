@@ -52,7 +52,8 @@ public final class MirrorSession {
         default void close() {}
     }
     private final android.content.Context context;
-    private final P2pController.Route route;
+    private final P2pController.Route route; // nullable only for VOGE_PXC
+    private final String selectedInstrumentAddress;
     private final Listener listener;
     private final File capture;
     private final boolean repeatKey;
@@ -71,12 +72,19 @@ public final class MirrorSession {
     private volatile ShouquConnection shouqu;
 
     public MirrorSession(android.content.Context context,P2pController.Route route,File capture,boolean repeatKey,StreamProfile profile,FrameSource source,Listener listener) {
-        this(context, route, capture, repeatKey, profile, source, listener, null);
+        this(context, route, capture, repeatKey, profile, source, listener, null, null);
     }
 
     MirrorSession(android.content.Context context, P2pController.Route route, File capture, boolean repeatKey,
                   StreamProfile profile, FrameSource source, Listener listener, ThinkerRideBle thinkerRideBle) {
+        this(context, route, capture, repeatKey, profile, source, listener, thinkerRideBle, null);
+    }
+
+    MirrorSession(android.content.Context context, P2pController.Route route, File capture, boolean repeatKey,
+                  StreamProfile profile, FrameSource source, Listener listener, ThinkerRideBle thinkerRideBle,
+                  String selectedInstrumentAddress) {
         this.context=context.getApplicationContext();this.route=route;this.capture=capture;this.repeatKey=repeatKey;this.profile=profile;this.listener=listener;
+        this.selectedInstrumentAddress = selectedInstrumentAddress;
         this.thinkerRideBle = thinkerRideBle;
         this.source=source!=null?source:(canvas,paint,frame)->{
             canvas.save();canvas.scale(canvas.getWidth()/848f,canvas.getHeight()/480f);TestPattern.draw(canvas,paint,frame,profile.fps());canvas.restore();return true;
@@ -128,6 +136,7 @@ public final class MirrorSession {
 
     }
     private DatagramSocket socket(int port) throws Exception {
+        if(route==null) throw new IllegalStateException("P2P route required");
         DatagramSocket s=new DatagramSocket(null);
         try {
             if(route.network()!=null)route.network().bindSocket(s);
@@ -160,10 +169,13 @@ public final class MirrorSession {
         TailingSeven t7 = profile.transport()==StreamProfile.Transport.TAILING_SEVEN && route!=null
                 ? new TailingSeven(route.local(), route.remote()) : null;
         seven=t7;
-        PxcServer voge = profile.transport()==StreamProfile.Transport.VOGE_PXC && route!=null
-                ? new PxcServer(context,PxcLog.get(context),route.remote().getHostAddress(), message -> {
+        String vogeSelectedAddress = selectedInstrumentAddress != null && !selectedInstrumentAddress.trim().isEmpty()
+                ? selectedInstrumentAddress.trim()
+                : route == null || route.remote() == null ? null : route.remote().getHostAddress();
+        PxcServer voge = profile.transport()==StreamProfile.Transport.VOGE_PXC
+                ? new PxcServer(context,PxcLog.get(context),null, message -> {
                     listener.log(message); return kotlin.Unit.INSTANCE;
-                }) : null;
+                }, vogeSelectedAddress) : null;
         vogeServer=voge;
         NiuConnection nx = profile.transport()==StreamProfile.Transport.NIU_NX_TCP && route!=null
                 ? new NiuConnection() : null;
@@ -177,7 +189,7 @@ public final class MirrorSession {
         String transportFailure = null;
         try {
             if(stopped)return;
-            boolean self=route==null;
+            boolean self=route==null && voge==null;
             int width=profile.width(),height=profile.height(),fps=profile.fps(),bitrate=profile.bitrate();
             if (external != null) {
                 declared = new DeclaredOutput(external,route);
@@ -189,15 +201,41 @@ public final class MirrorSession {
                 t7.start();
                 listener.stats("台铃七寸等待仪表回连");
             } else if (voge != null) {
-                listener.stats("无极 250RR 正在等待仪表协商");
-                voge.startAndRemember(route.local().getHostAddress());
-                while (!stopped && !voge.awaitMediaReady(500)) voge.checkHealth();
+                String localIp = VogeNetwork.localIpv4(context);
+                if (localIp == null || localIp.isEmpty()) {
+                    localIp = route != null && route.local() != null ? route.local().getHostAddress() : "0.0.0.0";
+                }
+                listener.log("无极 250RR：本机 " + localIp + "，等待仪表连接（后台自动重连）");
+                listener.stats("等待仪表…（确认热点与仪表投屏页）");
+                voge.startAndRemember(localIp);
+                int shownRetries = voge.waitRetries();
+                while (!stopped && !voge.isMediaReady()) {
+                    if (voge.awaitMediaReady(1000)) { voge.refreshNegotiated(); break; }
+                    if (stopped) break;
+                    voge.checkHealth();
+                    if (!voge.isMediaReady()) LockSupport.parkNanos(100_000_000L);
+                    int retries = voge.waitRetries();
+                    if (retries != shownRetries) {
+                        shownRetries = retries;
+                        listener.stats("等待仪表…已重试 " + retries + " 次（确认热点与仪表投屏页）");
+                    }
+                }
                 if (stopped) return;
+                if (!voge.isMediaReady()) { voge.checkHealth(); return; }
                 voge.refreshNegotiated();
-                width = voge.negotiatedWidth(); height = voge.negotiatedHeight();
-                if (width < 128 || height < 128 || width > 1920 || height > 1080 || ((width|height)&1)!=0)
+                int negotiatedWidth = voge.negotiatedWidth();
+                int negotiatedHeight = voge.negotiatedHeight();
+                if (negotiatedWidth < 128 || negotiatedHeight < 128 || negotiatedWidth > 1920 || negotiatedHeight > 1080 ||
+                    ((negotiatedWidth|negotiatedHeight)&1)!=0)
                     throw new IOException("无极协商尺寸无效");
                 fps = Math.max(1, Math.min(30,voge.negotiatedFps()));
+                int[] pxcCanvas = PxcCanvasPolicy.canvasFor(negotiatedWidth, negotiatedHeight);
+                width = pxcCanvas[0];
+                height = pxcCanvas[1];
+                bitrate = PxcCanvasPolicy.bitrateFor(width, height, bitrate);
+                listener.stats("仪表已连接，正在启动推流…");
+                listener.log("无极 250RR：媒体协商 " + negotiatedWidth + "x" + negotiatedHeight + "@" + fps
+                    + "，编码画布 " + width + "x" + height);
             } else if (usesThinkerRide) {
                 if (thinker == null) throw new IOException("请先连接仪表 Wi-Fi 并选择仪表蓝牙");
                 listener.stats("请在仪表上确认蓝牙配对，并长按向上键（UP）开启投屏…");

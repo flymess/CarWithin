@@ -757,6 +757,16 @@ class ProjectionService : Service() {
             mutableState.update { it.copy(connected = false, connecting = false, connection = "仪表未连接") }
             return
         }
+        val vogePxc = state.value.model.profile?.transport() == StreamProfile.Transport.VOGE_PXC
+        if (vogePxc) {
+            stopOutput()
+            val hadP2pRoute = route != null && !apRoute
+            route = null
+            apRoute = false
+            if (hadP2pRoute) p2p.disconnect()
+            mutableState.update { it.copy(connected = false, connecting = false, connection = "仪表未连接") }
+            return
+        }
         if (!apRoute) {
             p2p.disconnect()
             return
@@ -992,7 +1002,8 @@ class ProjectionService : Service() {
     }
 
     internal fun resumeOutput(canReconnect: Boolean) {
-        if (source == null || route == null || output != null || !state.value.model.isInstrument) return
+        val vogePxc = state.value.model.profile?.transport() == StreamProfile.Transport.VOGE_PXC
+        if (source == null || (!vogePxc && route == null) || output != null || !state.value.model.isInstrument) return
         if (needsVehicleNavigation && (vehicleNavigationReady || vehicleBle.state.value.busy)) {
             startOutput(false)
             return
@@ -1099,6 +1110,10 @@ class ProjectionService : Service() {
     }
 
     private fun prepareInstrument(canReconnect: Boolean) {
+        if (state.value.model.profile?.transport() == StreamProfile.Transport.VOGE_PXC) {
+            startOutput(false)
+            return
+        }
         if (state.value.model.usesEasyConnBle) {
             if (route != null) {
                 startOutput(false)
@@ -1235,18 +1250,20 @@ class ProjectionService : Service() {
     }
 
     internal fun startOutput(testPattern: Boolean) {
-        val target = route ?: return
-        if (apRoute && state.value.model == InstrumentModel.ZONGSHEN_RC401) {
+        val vogePxc = state.value.model.profile?.transport() == StreamProfile.Transport.VOGE_PXC
+        val target = if (vogePxc) null else route ?: return
+        val selectedInstrumentAddress = if (vogePxc) route?.remote()?.hostAddress else null
+        if (target != null && apRoute && state.value.model == InstrumentModel.ZONGSHEN_RC401) {
             if (Rc401Hotspot.route(this, target.remote().hostAddress.orEmpty()) != target) {
                 disconnect()
                 return
             }
-        } else if (apRoute && !bypassApRoute && (selectedAp == null || selectedAp != selectedHotspot(state.value.model))) {
+        } else if (target != null && apRoute && !bypassApRoute && (selectedAp == null || selectedAp != selectedHotspot(state.value.model))) {
             disconnect()
             mutableState.update { it.copy(connection = "热点已变化，请重新确认仪表网络") }
             return
         }
-        if (needsVehicleNavigation && (!vehicleNavigationReady || target.target() != pairedVehicleTarget())) {
+        if (needsVehicleNavigation && (target == null || !vehicleNavigationReady || target.target() != pairedVehicleTarget())) {
             if (vehicleNavigationReady) mutableState.update { it.copy(output = "请先在车辆配对中关联当前仪表") }
             return
         }
@@ -1254,7 +1271,7 @@ class ProjectionService : Service() {
         val settings = state.value
         val model = settings.model
         val preset = settings.imported?.profile ?: model.profile ?: return
-        if (model == InstrumentModel.IMPORTED && settings.imported?.address != target.remote()?.hostAddress) {
+        if (model == InstrumentModel.IMPORTED && settings.imported?.address != target?.remote()?.hostAddress) {
             mutableState.update { it.copy(outputFailure = "当前仪表地址与预设不符，请重新确认连接。") }
             autoOutput = false
             return
@@ -1303,7 +1320,20 @@ class ProjectionService : Service() {
             },
             onStatus = { status ->
                 main.post {
-                    if (output === session) mutableState.update { it.copy(output = status) }
+                    if (output === session) {
+                        mutableState.update { current ->
+                            if (vogePxc && status.startsWith("仪表已连接")) {
+                                current.copy(
+                                    output = status,
+                                    connected = true,
+                                    connecting = false,
+                                    connection = "PXC 投屏 · ${model.title}",
+                                )
+                            } else {
+                                current.copy(output = status)
+                            }
+                        }
+                    }
                 }
             },
             onLog = { message ->
@@ -1338,6 +1368,7 @@ class ProjectionService : Service() {
                 }
             },
             imported = settings.imported,
+            selectedInstrumentAddress = selectedInstrumentAddress,
             onInput = { button, payload ->
                 if (!testPattern && payload.size <= 512) main.post {
                     if (output !== session || !state.value.pictureReady) return@post
@@ -1406,9 +1437,12 @@ class ProjectionService : Service() {
             }, testPattern),
             outputRunning = true, outputStartedMs = SystemClock.elapsedRealtime(), lastReplyMs = 0, testFinished = false,
             testPattern = testPattern, outputFailure = null,
+            connecting = if (vogePxc && !it.connected) true else it.connecting,
+            connection = if (vogePxc && !it.connected) "PXC 连接中 · ${model.title}" else it.connection,
             output = when {
                 model == InstrumentModel.NINEBOT_JPEG -> "等待九号 4.3 寸仪表回应…"
                 model.usesThinkerRide -> "正在连接仪表蓝牙，请在仪表上确认配对并长按向上键（UP）"
+                vogePxc -> "等待仪表连接"
                 testPattern -> "正在发送动态测试图"
                 else -> "等待 CarLife 画面"
             },
@@ -1444,13 +1478,25 @@ class ProjectionService : Service() {
         dashboardTouch.release()
         val session = output ?: return
         output = null
+        val vogePxc = state.value.model.profile?.transport() == StreamProfile.Transport.VOGE_PXC
         if (state.value.model.isInstrument) {
             wantedCanvas = null
             resizeTask?.let { main.removeCallbacks(it) }
         }
         session.stop()
         source?.enableInstrument(browserUsesJpeg)
-        mutableState.update { it.copy(outputRunning = false, testPattern = false, outputStartedMs = 0, lastReplyMs = 0, output = message) }
+        mutableState.update { current ->
+            current.copy(
+                outputRunning = false, testPattern = false, outputStartedMs = 0, lastReplyMs = 0, output = message,
+                // Preserve whether the dashboard actually connected so pause/finish keeps resume
+                // controls reachable; only an explicit disconnect() clears the connection state.
+                connecting = if (vogePxc) false else current.connecting,
+                connection = if (vogePxc) {
+                    if (current.connected) "PXC 就绪 · ${state.value.model.title}"
+                    else "PXC 未连接 · ${state.value.model.title}"
+                } else current.connection,
+            )
+        }
         releaseForegroundIfIdle()
     }
 
