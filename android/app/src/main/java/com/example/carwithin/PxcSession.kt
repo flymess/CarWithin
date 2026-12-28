@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal fun acceptsSelectedInstrument(remoteAddress: String, selectedAddress: String): Boolean {
     if (remoteAddress.isEmpty()) return false
     val selected = selectedAddress.trim()
-    return selected.isEmpty() || remoteAddress == selected
+    if (selected.isEmpty()) return false
+    return remoteAddress == selected
 }
 
 private fun resolveManualTarget(
